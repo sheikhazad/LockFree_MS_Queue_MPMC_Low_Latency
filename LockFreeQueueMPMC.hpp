@@ -52,11 +52,18 @@ public:
 
         while (true) {
             // 1. Acquire: ensures old_tail is fully initialized before dereferencing
-            Node* old_tail = tail.load(std::memory_order_acquire);
+            Node* old_tail = tail.load(std::memory_order_acquire); //(A)
             
-            // 2. Acquire pairs with the release CAS at (A) below,
+            // 2. Acquire pairs with the release CAS at (C) below,
             //    which published old_tail_next by linking it into old_tail->next.
-            Node* old_tail_next = old_tail->next.load(std::memory_order_acquire);
+            //WHY ACQUIRE HERE?
+            //When old_tail_next != nullptr in current thread, another producer in other thread has already linked a node after old_tail by using (C).
+            //The current thread advances the tail forward to that node in else part of(old_tail_next == nullptr) below in (G) & (H). 
+            //Then the while loop starts again.
+            //The node previously stored in old_tail_next can now become old_tail. 
+            //The next iteration accesses: old_tail->next which requires that node's initialization must be visible to current thread. 
+            //The acquire load of old_tail->next in the previous iteration establishes that visibility.
+            Node* old_tail_next = old_tail->next.load(std::memory_order_acquire); //(B)
 
             // If tail is pointing to the real end
             if (old_tail_next == nullptr) {
@@ -65,9 +72,9 @@ public:
                 // This publishes: the new node, the node’s data, all prior writes to that node
                 // This is the ONLY real publish point
                 if (old_tail->next.compare_exchange_weak(old_tail_next, new_node,
-                        std::memory_order_release, // (A)Publish new_node by linking it into the queue.
+                        std::memory_order_release, // (C)Publish new_node by linking it into the queue.
                                                    // Consumers can reach new_node only after this release CAS succeeds.
-                        std::memory_order_relaxed)) // failure = retry
+                        std::memory_order_relaxed)) // (D) failure = retry
                 {
                     //4. Try to swing tail to the new node (not mandatory but improves progress)
                     // CAS may fail spuriously, so strong CAS is used for simplicity
@@ -77,8 +84,8 @@ public:
                     // it does NOT publish the node or its data and does NOT participate in synchronization.
                     // The real publication happens via old_tail->next CAS (release) above
                     tail.compare_exchange_strong(old_tail, new_node,
-                        std::memory_order_relaxed, 
-                        std::memory_order_relaxed); 
+                        std::memory_order_relaxed, //(E)
+                        std::memory_order_relaxed); //(F)
                     return;
                 }
                 
@@ -88,9 +95,9 @@ public:
                 // 5. Someone already appended a node, but tail still points to an older node.
                 // Tail is behind → help advance it (optimization only)
                 //compare_exchange_weak may fail spuriously and need looping, so use compare_exchange_strong for simplicity here
-                tail.compare_exchange_strong(old_tail, old_tail_next,
-                    std::memory_order_relaxed, 
-                    std::memory_order_relaxed);
+                tail.compare_exchange_strong(old_tail, old_tail_next, 
+                    std::memory_order_relaxed, //(G)
+                    std::memory_order_relaxed); //(H)
             }
 
             // Optional: reduce contention with brief pause
@@ -112,12 +119,12 @@ public:
             //In a queue dequeue(), correctness depends on two shared pointers (head and head->next).
             // 1. Load current head (dummy) with acquire so it's safe to dereference
             //head is never null as dummy node guarantees
-            Node* old_head = head.load(std::memory_order_acquire);
+            Node* old_head = head.load(std::memory_order_acquire); //(W)
 
             // 2. Read the next pointer; this is the real node we might consume
-            //See (A) in enqueue() producer's release operation is on old_tail->next and observer/consumer need acquire
-            //(B) synchronize with (A) in enqueue()
-            Node* old_head_next = old_head->next.load(std::memory_order_acquire); //(B)
+            //See (C) in enqueue() producer's release operation is on old_tail->next and observer/consumer need acquire
+            //(X) synchronize with (C) in enqueue()
+            Node* old_head_next = old_head->next.load(std::memory_order_acquire); //(X)
 
             if (old_head_next == nullptr) {
                 // Queue is logically empty: only dummy present
@@ -126,8 +133,8 @@ public:
 
             //3. Attempt to swing head forward
             if (head.compare_exchange_weak(old_head, old_head_next,
-                    std::memory_order_relaxed, //Synchronised already at (B), no need for acquire
-                    std::memory_order_relaxed)) 
+                    std::memory_order_relaxed, // (Y) Synchronised already at (X), no need for acquire
+                    std::memory_order_relaxed)) // (Z)
             {
                 //4. Now we "own" old_head_next, safe to read its data
                 //out = old_head_next->data; 
