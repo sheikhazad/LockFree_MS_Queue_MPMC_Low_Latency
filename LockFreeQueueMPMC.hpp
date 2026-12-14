@@ -57,7 +57,6 @@ public:
             // 2. Acquire pairs with the release CAS at (A) below,
             //    which published old_tail_next by linking it into old_tail->next.
             Node* old_tail_next = old_tail->next.load(std::memory_order_acquire);
-            
 
             // If tail is pointing to the real end
             if (old_tail_next == nullptr) {
