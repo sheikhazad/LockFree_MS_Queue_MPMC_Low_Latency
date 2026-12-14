@@ -115,7 +115,7 @@ public:
         while (true) {
             //old_head can't be outside loop in queue (unlike stack). 
             //Because, In a stack pop, all correctness depends on one shared pointer (head).
-            //In a queue dequeue(), correctness depends on two shared pointers (head and head->next).
+            //In a queue dequeue(), correctness depends on two shared pointers (head(dummy) and head->next).
             // 1. Load current head (dummy) with acquire so it's safe to dereference
             //head is never null as dummy node guarantees
             Node* old_head = head.load(std::memory_order_acquire); //(W)
