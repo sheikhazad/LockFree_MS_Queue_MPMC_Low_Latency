@@ -54,23 +54,25 @@ public:
             // 1. Acquire: ensures old_tail is fully initialized before dereferencing
             Node* old_tail = tail.load(std::memory_order_acquire); //(A)
             
-            // 2. Acquire pairs with the release CAS at (C) below,
-            //    which published old_tail_next by linking it into old_tail->next.
-            //WHY ACQUIRE HERE?
-            //When old_tail_next != nullptr in current thread, another producer in other thread has already linked a node after old_tail by using (C).
-            //The current thread advances the tail forward to that node in else part of(old_tail_next == nullptr) below in (G) & (H). 
-            //Then the while loop starts again.
-            //The node previously stored in old_tail_next can now become old_tail. 
-            //The next iteration accesses: old_tail->next which requires that node's initialization must be visible to current thread. 
-            //The acquire load of old_tail->next in the previous iteration establishes that visibility.
+            // 2. Acquire at (B) pairs with the release CAS at (C) below,
+            // which publishes the new node by storing its address into old_tail->next.
+            // The acquire load receives that address in old_tail_next.
+            
+            // WHY ACQUIRE HERE?
+            // When old_tail_next != nullptr, another producer has already linked a new node after old_tail 
+            //and stored its address in old_tail_next using (C).
+            // The current thread helps advance tail to that node (pointed to by old_tail_next) at (G).
+            // In the next iteration, that node (old_tail_next) can become old_tail,
+            // and we access old_tail->next at (B).
+            // The acquire load at (B) ensures the node's initialization is visible before we access its next pointer.
             Node* old_tail_next = old_tail->next.load(std::memory_order_acquire); //(B)
 
             // If tail is pointing to the real end
             if (old_tail_next == nullptr) {
                 // 3. CAS to link new node at end of the list
                 //    Publish new_node by linking it into old_tail->next
-                // This publishes: the new node, the node’s data, all prior writes to that node
-                // This is the ONLY real publish point
+                // The release CAS publishes new_node and all its initialization, including its data and next pointer.
+                // This is the actual node-publication point.
                 if (old_tail->next.compare_exchange_weak(old_tail_next, new_node,
                         std::memory_order_release, // (C)Publish new_node by linking it into the queue.
                                                    // Consumers can reach new_node only after this release CAS succeeds.
@@ -81,10 +83,8 @@ public:
                     // This update is only a performance hint; correctness is unaffected
                     // because enqueue correctness is guaranteed by old_tail->next CAS (release) above
                     // This updates only a pointer value (tail hint update),
-                    // it does NOT publish the node or its data and does NOT participate in synchronization.
-                    // The real publication happens via old_tail->next CAS (release) above
                     tail.compare_exchange_strong(old_tail, new_node,
-                        std::memory_order_relaxed, //(E)
+                        std::memory_order_release, //(E)
                         std::memory_order_relaxed); //(F)
                     return;
                 }
@@ -96,7 +96,7 @@ public:
                 // Tail is behind → help advance it (optimization only)
                 //compare_exchange_weak may fail spuriously and need looping, so use compare_exchange_strong for simplicity here
                 tail.compare_exchange_strong(old_tail, old_tail_next, 
-                    std::memory_order_relaxed, //(G)
+                    std::memory_order_release, //(G)
                     std::memory_order_relaxed); //(H)
             }
 
