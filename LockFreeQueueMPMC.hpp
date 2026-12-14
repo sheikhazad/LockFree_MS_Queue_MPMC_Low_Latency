@@ -68,7 +68,6 @@ public:
                         std::memory_order_relaxed)) // failure = retry
                 {
                     //4. Try to swing tail to the new node (not mandatory but improves progress)
-                    // Advance tail (optimization; not part of correctness)
                     // CAS may fail spuriously, so strong CAS is used for simplicity
                     // This update is only a performance hint; correctness is unaffected
                     // because enqueue correctness is guaranteed by old_tail->next CAS (release) above
