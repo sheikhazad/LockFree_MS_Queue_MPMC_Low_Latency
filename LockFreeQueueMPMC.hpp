@@ -44,8 +44,7 @@ public:
     // Enqueue operation - Append at tail
     // Enqueue operation – Michael & Scott MPMC queue
     // Assumes construction (dummy node) completes before any threads start
-    //:::TIPS: 
-    //acquire->acquire->release->All relaxed ::::::
+    //:::TIPS: acquire -> acquire -> release/relaxed (tail updates)
     void enqueue(T const& value) {
         Node* new_node = new Node(value);
         new_node->next.store(nullptr, std::memory_order_relaxed);
@@ -79,7 +78,7 @@ public:
                         std::memory_order_relaxed)) // (D) failure = retry
                 {
                     //4. Try to swing tail to the new node (not mandatory but improves progress)
-                    // CAS may fail spuriously, so strong CAS is used for simplicity
+                    // Strong CAS is used to avoid spurious failures.
                     // This update is only a performance hint; correctness is unaffected
                     // because enqueue correctness is guaranteed by old_tail->next CAS (release) above
                     // This updates only a pointer value (tail hint update),
